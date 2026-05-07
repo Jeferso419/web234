@@ -1,5 +1,443 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Saturno en Flor</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden;background:#020008;touch-action:none}
+canvas#c{position:fixed;top:0;left:0;width:100%;height:100%;display:block}
+.ui{position:fixed;top:0;left:0;width:100%;z-index:10;pointer-events:none;text-align:center;padding:env(safe-area-inset-top,0) 0 0}
+h1{font-family:'Georgia',serif;font-size:clamp(1.1rem,5.5vw,1.6rem);font-weight:300;letter-spacing:.3em;color:#e8c97a;text-transform:uppercase;text-shadow:0 0 24px rgba(232,201,122,.7);padding:18px 16px 0;animation:fi 2s ease forwards;opacity:0}
+.sub{font-family:'Georgia',serif;font-style:italic;font-size:clamp(.65rem,3.5vw,.85rem);color:rgba(200,165,220,.6);letter-spacing:.18em;margin-top:5px;padding:0 16px;animation:fi 2.6s ease forwards;opacity:0}
+.hint{position:fixed;bottom:env(safe-area-inset-bottom,0);left:0;width:100%;text-align:center;padding:0 0 18px;pointer-events:none;animation:fi 3.5s ease forwards;opacity:0}
+.hint p{font-family:'Georgia',serif;font-style:italic;color:rgba(232,201,122,.4);letter-spacing:.2em;font-size:clamp(.6rem,3vw,.75rem)}
+@keyframes fi{from{opacity:0}to{opacity:1}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="ui">
+  <h1>Saturno en Flor</h1>
+  <div class="sub">El jardín del cosmos eterno</div>
+</div>
+<div class="hint"><p>✦ Desliza para girar ✦</p></div>
+
+<script>
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl',{antialias:true,alpha:false}) || canvas.getContext('experimental-webgl');
+if(!gl){document.body.innerHTML='<p style="color:white;padding:40px;text-align:center">Tu navegador no soporta WebGL</p>';}
+
+// ── resize ──────────────────────────────────────────────────────────────────
+function resize(){
+  const dpr=Math.min(devicePixelRatio,2);
+  canvas.width=window.innerWidth*dpr;
+  canvas.height=window.innerHeight*dpr;
+  gl.viewport(0,0,canvas.width,canvas.height);
+}
+resize();
+window.addEventListener('resize',resize);
+
+// ── shaders ──────────────────────────────────────────────────────────────────
+// Flower particle vertex
+const VS_P=`
+attribute vec3 aPos;
+attribute vec4 aCol;
+attribute float aSiz;
+attribute float aRot;
+uniform mat4 uMVP;
+uniform float uTime;
+varying vec4 vCol;
+varying float vRot;
+void main(){
+  vec4 mv=uMVP*vec4(aPos,1.0);
+  gl_Position=mv;
+  float d=(mv.z/mv.w)*.5+.5;
+  float sc=min(float(${Math.min(window.innerWidth,window.innerHeight)}),600.0)/360.0;
+  gl_PointSize=aSiz*(1.3-d*.5)*sc;
+  vCol=aCol;
+  vRot=aRot;
+}`;
+
+// Flower particle fragment — draws a real multi-petal flower
+const FS_P=`
+precision highp float;
+varying vec4 vCol;
+varying float vRot;
+uniform float uTime;
+void main(){
+  vec2 uv=(gl_PointCoord-.5)*2.0;
+  float cosR=cos(vRot);float sinR=sin(vRot);
+  vec2 r=vec2(uv.x*cosR-uv.y*sinR, uv.x*sinR+uv.y*cosR);
+  float ang=atan(r.y,r.x);
+  float len=length(r);
+  // 6 petals
+  float petals=6.0;
+  float petal=abs(cos(ang*petals*.5))*.42+.1;
+  if(len>petal) discard;
+  float edge=smoothstep(petal,petal*.55,len);
+  // center circle
+  float center=smoothstep(.16,.08,len);
+  vec3 centerCol=vec3(1.0,.96,.75);
+  vec3 col=mix(vCol.rgb,centerCol,center);
+  float shimmer=sin(uTime*2.5+vRot)*.07+.93;
+  gl_FragColor=vec4(col*shimmer,vCol.a*edge*.92);
+}`;
+
+// Saturn sphere
+const VS_S=`
+attribute vec3 aPos;
+attribute vec3 aNorm;
+attribute vec2 aUV;
+uniform mat4 uMVP;
+uniform mat3 uNM;
+varying vec3 vN;
+varying vec3 vP;
+varying vec2 vUV;
+void main(){
+  vN=normalize(uNM*aNorm);
+  vP=aPos;
+  vUV=aUV;
+  gl_Position=uMVP*vec4(aPos,1.0);
+}`;
+const FS_S=`
+precision highp float;
+varying vec3 vN;
+varying vec3 vP;
+varying vec2 vUV;
+uniform float uTime;
+void main(){
+  vec3 L=normalize(vec3(-1.1,1.0,1.4));
+  float diff=max(dot(vN,L),0.0)*.78+.22;
+  float lat=vUV.y;
+  vec3 col;
+  float b=sin(lat*38.0+uTime*.25)*.035;
+  if(lat<.12)      col=vec3(.82+b,.64,.33);
+  else if(lat<.25) col=vec3(.94+b,.80,.50);
+  else if(lat<.38) col=vec3(.88+b,.70,.40);
+  else if(lat<.50) col=vec3(.80+b,.60,.30);
+  else if(lat<.62) col=vec3(.90+b,.74,.44);
+  else if(lat<.75) col=vec3(.74+b,.54,.26);
+  else if(lat<.88) col=vec3(.84+b,.66,.36);
+  else             col=vec3(.78+b,.60,.30);
+  vec3 V=normalize(vec3(0,0,1)-vP);
+  vec3 H=normalize(L+V);
+  float spec=pow(max(dot(vN,H),0.),40.)*.3;
+  gl_FragColor=vec4(col*diff+spec,1.0);
+}`;
+
+// Ring
+const VS_R=`
+attribute vec2 aP;
+uniform mat4 uMVP;
+uniform float uInn;
+uniform float uOut;
+varying float vT;
+varying float vA;
+void main(){
+  float r=mix(uInn,uOut,aP.y);
+  vT=aP.y; vA=aP.x;
+  gl_Position=uMVP*vec4(cos(aP.x)*r,0.0,sin(aP.x)*r,1.0);
+}`;
+const FS_R=`
+precision mediump float;
+varying float vT;
+varying float vA;
+uniform vec4 uRC;
+void main(){
+  float g1=smoothstep(.38,.40,vT)*(1.-smoothstep(.40,.42,vT));
+  float g2=smoothstep(.67,.69,vT)*(1.-smoothstep(.69,.71,vT));
+  float a=uRC.a*(1.-g1*.92)*(1.-g2*.55);
+  a*=.55+sin(vT*20.0)*.28+cos(vA*4.0)*.07;
+  gl_FragColor=vec4(uRC.rgb,a);
+}`;
+
+// Background stars fragment
+const VS_BG=`
+attribute vec3 aPos;
+attribute float aSiz;
+attribute float aBri;
+uniform mat4 uProj;
+varying float vBri;
+void main(){
+  gl_Position=uProj*vec4(aPos,1.0);
+  gl_PointSize=aSiz;
+  vBri=aBri;
+}`;
+const FS_BG=`
+precision mediump float;
+varying float vBri;
+uniform float uTime;
+void main(){
+  vec2 uv=gl_PointCoord-.5;
+  float r=length(uv);
+  if(r>.5) discard;
+  float twink=sin(uTime*vBri*3.0)*.25+.75;
+  gl_FragColor=vec4(1.,1.,1.,smoothstep(.5,.1,r)*vBri*twink);
+}`;
+
+// ── compile ──────────────────────────────────────────────────────────────────
+function mkShader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s;}
+function mkProg(vs,fs){const p=gl.createProgram();gl.attachShader(p,mkShader(gl.VERTEX_SHADER,vs));gl.attachShader(p,mkShader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);return p;}
+const progP=mkProg(VS_P,FS_P);
+const progS=mkProg(VS_S,FS_S);
+const progR=mkProg(VS_R,FS_R);
+const progBG=mkProg(VS_BG,FS_BG);
+
+// ── matrix helpers ────────────────────────────────────────────────────────────
+const m4=()=>new Float32Array(16);
+const ident=m=>{m.fill(0);m[0]=m[5]=m[10]=m[15]=1;return m;}
+function persp(m,fov,asp,n,f){
+  const t=1/Math.tan(fov/2),nf=1/(n-f);
+  m.fill(0);m[0]=t/asp;m[5]=t;m[10]=(f+n)*nf;m[11]=-1;m[14]=2*f*n*nf;return m;
+}
+function mul(a,b){
+  const o=m4();
+  for(let i=0;i<4;i++)for(let j=0;j<4;j++){let s=0;for(let k=0;k<4;k++)s+=a[i+k*4]*b[k+j*4];o[i+j*4]=s;}
+  return o;
+}
+function rotX(m,a){const c=Math.cos(a),s=Math.sin(a);const t=[m[5],m[6],m[9],m[10]];m[5]=t[0]*c+t[2]*s;m[6]=t[1]*c+t[3]*s;m[9]=t[2]*c-t[0]*s;m[10]=t[3]*c-t[1]*s;return m;}
+function rotY(m,a){const c=Math.cos(a),s=Math.sin(a);const t=[m[0],m[2],m[8],m[10]];m[0]=t[0]*c-t[2]*s;m[2]=t[1]*c-t[3]*s;m[8]=t[0]*s+t[2]*c;m[10]=t[1]*s+t[3]*c;return m;}
+function trans(m,x,y,z){m[12]+=m[0]*x+m[4]*y+m[8]*z;m[13]+=m[1]*x+m[5]*y+m[9]*z;m[14]+=m[2]*x+m[6]*y+m[10]*z;m[15]+=m[3]*x+m[7]*y+m[11]*z;return m;}
+const nm3=m=>new Float32Array([m[0],m[1],m[2],m[4],m[5],m[6],m[8],m[9],m[10]]);
+
+// ── sphere ────────────────────────────────────────────────────────────────────
+function mkSphere(R,st,sl){
+  const p=[],n=[],uv=[],ix=[];
+  for(let i=0;i<=st;i++){const phi=Math.PI*i/st;for(let j=0;j<=sl;j++){const th=2*Math.PI*j/sl;const x=Math.sin(phi)*Math.cos(th),y=Math.cos(phi),z=Math.sin(phi)*Math.sin(th);p.push(x*R,y*R,z*R);n.push(x,y,z);uv.push(j/sl,i/st);}}
+  for(let i=0;i<st;i++)for(let j=0;j<sl;j++){const a=i*(sl+1)+j,b=a+sl+1;ix.push(a,b,a+1,b,b+1,a+1);}
+  return{p:new Float32Array(p),n:new Float32Array(n),uv:new Float32Array(uv),ix:new Uint16Array(ix)};
+}
+const sph=mkSphere(1,36,54);
+const sBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,sBuf);gl.bufferData(gl.ARRAY_BUFFER,sph.p,gl.STATIC_DRAW);
+const nBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,nBuf);gl.bufferData(gl.ARRAY_BUFFER,sph.n,gl.STATIC_DRAW);
+const uvBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,uvBuf);gl.bufferData(gl.ARRAY_BUFFER,sph.uv,gl.STATIC_DRAW);
+const ixBuf=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ixBuf);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,sph.ix,gl.STATIC_DRAW);
+
+// ── rings ────────────────────────────────────────────────────────────────────
+function mkRing(seg){
+  const d=[],ix=[];
+  for(let i=0;i<=seg;i++){const a=2*Math.PI*i/seg;d.push(a,0,a,1);}
+  for(let i=0;i<seg;i++){const b=i*2;ix.push(b,b+1,b+2,b+1,b+3,b+2);}
+  return{d:new Float32Array(d),ix:new Uint16Array(ix)};
+}
+const rng=mkRing(180);
+const rBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,rBuf);gl.bufferData(gl.ARRAY_BUFFER,rng.d,gl.STATIC_DRAW);
+const riiBuf=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,riiBuf);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,rng.ix,gl.STATIC_DRAW);
+
+// ── background stars ─────────────────────────────────────────────────────────
+const NS=220;
+const starPos=new Float32Array(NS*3);
+const starSiz=new Float32Array(NS);
+const starBri=new Float32Array(NS);
+for(let i=0;i<NS;i++){
+  // place on a far sphere
+  const th=Math.random()*Math.PI*2;
+  const ph=Math.acos(2*Math.random()-1);
+  const r=18+Math.random()*4;
+  starPos[i*3]=r*Math.sin(ph)*Math.cos(th);
+  starPos[i*3+1]=r*Math.sin(ph)*Math.sin(th);
+  starPos[i*3+2]=r*Math.cos(ph);
+  starSiz[i]=1.2+Math.random()*2.2;
+  starBri[i]=.3+Math.random()*.7;
+}
+const spBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,spBuf);gl.bufferData(gl.ARRAY_BUFFER,starPos,gl.STATIC_DRAW);
+const ssBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,ssBuf);gl.bufferData(gl.ARRAY_BUFFER,starSiz,gl.STATIC_DRAW);
+const sbBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,sbBuf);gl.bufferData(gl.ARRAY_BUFFER,starBri,gl.STATIC_DRAW);
+
+// ── flower particles ──────────────────────────────────────────────────────────
+const FCOLS=[
+  [0.99,0.83,0.91],[0.84,0.72,0.96],[1.0,0.84,0.64],
+  [0.68,0.92,0.84],[0.78,0.91,1.0],[1.0,0.70,0.84],
+  [0.88,0.82,1.0],[1.0,0.93,0.77],[0.72,0.96,0.72],
+  [1.0,0.76,0.60],[0.80,0.90,1.0],[0.96,0.86,1.0],
+];
+const NP=600;
+const pPos=new Float32Array(NP*3);
+const pCol=new Float32Array(NP*4);
+const pSiz=new Float32Array(NP);
+const pRot=new Float32Array(NP);
+const pVel=new Float32Array(NP*3);
+const pAng=new Float32Array(NP); // orbit angle
+const pAngV=new Float32Array(NP);// orbit angular velocity
+const pOrb=new Float32Array(NP); // orbit radius
+const pOrbY=new Float32Array(NP);// Y offset
+const pLife=new Float32Array(NP);
+const pMaxL=new Float32Array(NP);
+
+function initP(i,scatter){
+  // Distribute flowers: 60% orbiting ring plane, 40% scattered sphere
+  const mode = scatter ? 1 : (Math.random()<.6 ? 0 : 1);
+  if(mode===0){
+    // ring-plane orbit
+    pOrb[i]=1.5+Math.random()*2.0;
+    pOrbY[i]=(Math.random()-.5)*.4;
+    pAng[i]=Math.random()*Math.PI*2;
+    pAngV[i]=(0.004+Math.random()*.006)*(Math.random()<.5?1:-1);
+    pPos[i*3]=Math.cos(pAng[i])*pOrb[i];
+    pPos[i*3+1]=pOrbY[i];
+    pPos[i*3+2]=Math.sin(pAng[i])*pOrb[i];
+    pVel[i*3]=pVel[i*3+1]=pVel[i*3+2]=0;
+  } else {
+    // scattered float
+    const th=Math.random()*Math.PI*2;
+    const ph=Math.random()*Math.PI;
+    const r=1.6+Math.random()*2.4;
+    pOrb[i]=-1; // mark as floating
+    pPos[i*3]=r*Math.sin(ph)*Math.cos(th);
+    pPos[i*3+1]=r*Math.cos(ph)*(scatter?.8:1);
+    pPos[i*3+2]=r*Math.sin(ph)*Math.sin(th);
+    const spd=.003+Math.random()*.005;
+    const dx=Math.random()-.5,dy=Math.random()-.5,dz=Math.random()-.5;
+    const dl=Math.sqrt(dx*dx+dy*dy+dz*dz);
+    pVel[i*3]=dx/dl*spd; pVel[i*3+1]=dy/dl*spd*.6; pVel[i*3+2]=dz/dl*spd;
+  }
+  const c=FCOLS[Math.floor(Math.random()*FCOLS.length)];
+  pCol[i*4]=c[0]; pCol[i*4+1]=c[1]; pCol[i*4+2]=c[2];
+  pCol[i*4+3]=.75+Math.random()*.2;
+  pSiz[i]=9+Math.random()*16;
+  pRot[i]=Math.random()*Math.PI*2;
+  pMaxL[i]=120+Math.random()*280;
+  pLife[i]=scatter?Math.random()*pMaxL[i]:0;
+}
+for(let i=0;i<NP;i++) initP(i,true);
+
+const ppBuf=gl.createBuffer();
+const pcBuf=gl.createBuffer();
+const psBuf=gl.createBuffer();
+const prBuf=gl.createBuffer();
+
+// ── matrices ──────────────────────────────────────────────────────────────────
+const proj=m4(), view=m4();
+ident(view); trans(view,0,0,-4.2);
+let autoY=0, userY=0, userX=-.30;
+let tx0=0,ty0=0;
+
+canvas.addEventListener('touchstart',e=>{e.preventDefault();tx0=e.touches[0].clientX;ty0=e.touches[0].clientY;},{passive:false});
+canvas.addEventListener('touchmove',e=>{
+  e.preventDefault();
+  userY+=(e.touches[0].clientX-tx0)*.006;
+  userX+=(e.touches[0].clientY-ty0)*.004;
+  userX=Math.max(-1.3,Math.min(.3,userX));
+  tx0=e.touches[0].clientX;ty0=e.touches[0].clientY;
+},{passive:false});
+canvas.addEventListener('mousemove',e=>{
+  if(!e.buttons) return;
+  userY+=e.movementX*.005;
+  userX+=e.movementY*.004;
+  userX=Math.max(-1.3,Math.min(.3,userX));
+});
+
+// ── buffer bind helper ────────────────────────────────────────────────────────
+function bindAttr(prog,name,buf,size){
+  const loc=gl.getAttribLocation(prog,name);
+  if(loc<0)return;
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc,size,gl.FLOAT,false,0,0);
+}
+
+// ── render loop ───────────────────────────────────────────────────────────────
+let t=0;
+function frame(){
+  t+=.007;
+  autoY+=.0035;
+
+  // update particles
+  for(let i=0;i<NP;i++){
+    pLife[i]++;
+    pRot[i]+=.012+pSiz[i]*.0003;
+    if(pOrb[i]>=0){
+      pAng[i]+=pAngV[i];
+      pPos[i*3]=Math.cos(pAng[i])*pOrb[i];
+      pPos[i*3+2]=Math.sin(pAng[i])*pOrb[i];
+      pPos[i*3+1]=pOrbY[i]+Math.sin(t*.4+pAng[i])*.12;
+    } else {
+      pPos[i*3]+=pVel[i*3];
+      pPos[i*3+1]+=pVel[i*3+1];
+      pPos[i*3+2]+=pVel[i*3+2];
+    }
+    if(pLife[i]>pMaxL[i]) initP(i,false);
+  }
+
+  gl.clearColor(0.008,0.0,0.03,1);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+
+  const asp=canvas.width/canvas.height;
+  // mobile: wider fov when portrait
+  const fov=asp<1 ? .95 : .72;
+  persp(proj,fov,asp,.1,60);
+
+  // model: tilt + rotation
+  let mod=ident(m4());
+  rotX(mod,userX-.25);
+  rotY(mod,autoY+userY);
+
+  const mvp=mul(mul(proj,view),mod);
+
+  // ── background stars ──
+  gl.useProgram(progBG);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
+  gl.depthMask(false);
+  // stars use projection only (no rotation = fixed sky)
+  const starMVP=mul(mul(proj,view),ident(m4()));
+  gl.uniformMatrix4fv(gl.getUniformLocation(progBG,'uProj'),false,starMVP);
+  gl.uniform1f(gl.getUniformLocation(progBG,'uTime'),t);
+  bindAttr(progBG,'aPos',spBuf,3);
+  bindAttr(progBG,'aSiz',ssBuf,1);
+  bindAttr(progBG,'aBri',sbBuf,1);
+  gl.drawArrays(gl.POINTS,0,NS);
+  gl.depthMask(true);
+
+  // ── saturn sphere ──
+  gl.useProgram(progS);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progS,'uMVP'),false,mvp);
+  gl.uniformMatrix3fv(gl.getUniformLocation(progS,'uNM'),false,nm3(mod));
+  gl.uniform1f(gl.getUniformLocation(progS,'uTime'),t);
+  bindAttr(progS,'aPos',sBuf,3);
+  bindAttr(progS,'aNorm',nBuf,3);
+  bindAttr(progS,'aUV',uvBuf,2);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ixBuf);
+  gl.drawElements(gl.TRIANGLES,sph.ix.length,gl.UNSIGNED_SHORT,0);
+
+  // ── rings ──
+  gl.useProgram(progR);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progR,'uMVP'),false,mvp);
+  bindAttr(progR,'aP',rBuf,2);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,riiBuf);
+  const layers=[[1.24,1.52,[0.96,0.80,0.52,.78]],[1.52,1.88,[0.86,0.68,0.38,.62]],[1.88,2.18,[0.80,0.62,0.30,.42]]];
+  layers.forEach(([inn,out,col])=>{
+    gl.uniform1f(gl.getUniformLocation(progR,'uInn'),inn);
+    gl.uniform1f(gl.getUniformLocation(progR,'uOut'),out);
+    gl.uniform4fv(gl.getUniformLocation(progR,'uRC'),new Float32Array(col));
+    gl.drawElements(gl.TRIANGLES,rng.ix.length,gl.UNSIGNED_SHORT,0);
+  });
+
+  // ── flower particles ──
+  gl.bindBuffer(gl.ARRAY_BUFFER,ppBuf);gl.bufferData(gl.ARRAY_BUFFER,pPos,gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER,pcBuf);gl.bufferData(gl.ARRAY_BUFFER,pCol,gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER,psBuf);gl.bufferData(gl.ARRAY_BUFFER,pSiz,gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER,prBuf);gl.bufferData(gl.ARRAY_BUFFER,pRot,gl.DYNAMIC_DRAW);
+
+  gl.useProgram(progP);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
+  gl.depthMask(false);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progP,'uMVP'),false,mvp);
+  gl.uniform1f(gl.getUniformLocation(progP,'uTime'),t);
+  bindAttr(progP,'aPos',ppBuf,3);
+  bindAttr(progP,'aCol',pcBuf,4);
+  bindAttr(progP,'aSiz',psBuf,1);
+  bindAttr(progP,'aRot',prBuf,1);
+  gl.drawArrays(gl.POINTS,0,NP);
+  gl.depthMask(true);
+
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
